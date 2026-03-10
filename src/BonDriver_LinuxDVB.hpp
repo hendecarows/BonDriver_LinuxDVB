@@ -1,0 +1,175 @@
+// BonDriver_LinuxDVB.hpp
+
+#pragma once
+
+#include <cstdint>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <vector>
+#include <string>
+#include <utility>
+
+#include "type_compat.h"
+#include "IBonDriver2.h"
+#include "config.hpp"
+#include "char_code_conv.hpp"
+#include "io_queue.hpp"
+#include "dvb_device.hpp"
+
+namespace BonDriver_LinuxDVB {
+
+class BonDriver final : public IBonDriver2 {
+public:
+	explicit BonDriver(Config& config);
+	~BonDriver();
+
+	// cannot copy
+	BonDriver(const BonDriver&) = delete;
+	BonDriver& operator=(const BonDriver&) = delete;
+
+	// IBonDriver
+	const BOOL OpenTuner(void) override;
+	void CloseTuner(void) override;
+
+	const BOOL SetChannel(const BYTE bCh) override;
+	const float GetSignalLevel(void) override;
+
+	const DWORD WaitTsStream(const DWORD dwTimeOut = 0) override;
+	const DWORD GetReadyCount(void) override;
+
+	const BOOL GetTsStream(BYTE *pDst, DWORD *pdwSize, DWORD *pdwRemain) override;
+	const BOOL GetTsStream(BYTE **ppDst, DWORD *pdwSize, DWORD *pdwRemain) override;
+
+	void PurgeTsStream(void) override;
+
+	void Release(void) override;
+
+	// IBonDriver2
+	LPCTSTR GetTunerName(void) override;
+
+	const BOOL IsTunerOpening(void) override;
+
+	LPCTSTR EnumTuningSpace(const DWORD dwSpace) override;
+	LPCTSTR EnumChannelName(const DWORD dwSpace, const DWORD dwChannel) override;
+
+	const BOOL SetChannel(const DWORD dwSpace, const DWORD dwChannel) override;
+
+	const DWORD GetCurSpace(void) override;
+	const DWORD GetCurChannel(void) override;
+
+	static BonDriver * GetInstance();
+
+private:
+	class Space final {
+	public:
+		class Channel final {
+		public:
+			Channel(CharCodeConv& cv, const std::string& name, int number, int slot);
+			~Channel() {}
+
+			// cannot copy
+			Channel(const Channel&) = delete;
+			Channel& operator=(const Channel&) = delete;
+
+			// can move
+			Channel(Channel&&) = default;
+			Channel& operator=(Channel&&) = default;
+
+			const std::string& GetNameUtf8() const { return name_u8_; }
+			const ::WCHAR * GetName() const { return name_.get(); }
+			int32_t GetFrequencyNumber() const { return number_; }
+			int32_t GetTsidTsmfNumber() const { return tsid_; }
+			void Dump() const;
+
+		private:
+			std::string name_u8_;
+			std::unique_ptr<::WCHAR[]> name_;
+			int32_t number_;
+			int32_t tsid_;
+		};
+
+		Space(CharCodeConv& cv, Config::Section& sct);
+		~Space() {}
+
+		// cannot copy
+		Space(const Space&) = delete;
+		Space& operator=(Space&) = delete;
+
+		// can move
+		Space(Space&&) = default;
+		Space& operator=(Space&&) = default;
+
+		const std::string& GetNameUtf8() const { return name_u8_; }
+		const ::WCHAR * GetName() const { return name_.get(); }
+		const std::string& GetSystem() const { return system_ ;}
+		int32_t GetFrequencyMode() const { return frequency_mode_; };
+		int32_t GetLnbPowerMode() const { return lnb_power_mode_; };
+		int32_t GetSetChannelAttempts() const { return set_channel_attempts_; };
+		int32_t GetSetFrequencyAttempts() const { return set_frequency_attempts_; };
+		int32_t GetSetFrequencyInterval() const { return set_frequency_interval_; };
+		int32_t GetSetDemuxAttempts() const { return set_demux_attempts_; };
+		int32_t GetCheckLockAttempts() const { return check_lock_attempts_; };
+		int32_t GetCheckLockInterval() const { return check_lock_interval_; };
+		int32_t GetTimeoutInitialRead() const { return timeout_initial_read_; }
+		int32_t GetTimeoutRead() const { return timeout_read_; }
+		int32_t GetReadInterval() const { return read_interval_; };
+		int32_t GetTsmfMode() const { return tsmf_mode_; };
+		int32_t GetTsmfNullMode() const { return tsmf_null_mode_; };
+		const Channel& GetChannel(std::size_t pos) const { return channel_.at(pos); };
+		void AddChannel(CharCodeConv& cv, Config::Section& sct, int32_t max_channels);
+		void Dump() const;
+
+	private:
+		std::string name_u8_;
+		std::unique_ptr<::WCHAR[]> name_;
+		std::string system_;					// 放送方式を示す文字列
+		int32_t frequency_mode_ = 0;			// 周波数を丸める単位
+		int32_t lnb_power_mode_ = 0;			// LNB電源出力方法
+		int32_t set_channel_attempts_ = 1;		// チャンネル変更処理の最大回数
+		int32_t set_frequency_attempts_ = 1;	// チャンネル周波数の変更を連続して行う回数
+		int32_t set_frequency_interval_ = 0;	// チャンネル周波数の変更を連続して行う場合の待ち時間(ms)
+		int32_t set_demux_attempts_ = 1;		// Demux初期化処理を行う回数
+		int32_t check_lock_attempts_ = 12;		// チャンネルロックチェック回数
+		int32_t check_lock_interval_ = 250;		// チャンネルロックチェック周期
+		int32_t timeout_initial_read_ = 2000;	// チャンネル変更後にPOLLINが返るまで待つ時間(ms)
+		int32_t timeout_read_ = 500;			// TS読み込み時にPOLLINが返るまで待つ時間(ms)
+		int32_t read_interval_ = 20;			// TS読み込み時に無条件で待つ時間(ms)
+		int32_t tsmf_mode_ = 0;					// TSMF分離方法
+		int32_t tsmf_null_mode_ = 0;			// TSMF分離時Nullパケット削除設定
+		std::vector<Channel> channel_;
+	};
+
+	class ReadProvider final : public IoQueue::IoProvider {
+	public:
+		explicit ReadProvider(BonDriver& parent) noexcept : parent_(parent) {}
+		~ReadProvider() {}
+
+		bool Start() override;
+		void Stop() override;
+		bool Do(void *buf, std::size_t& size) override;
+
+	private:
+		BonDriver& parent_;
+	};
+
+	std::mutex mtx_;
+	std::unique_ptr<::WCHAR[]> name_;
+	std::vector<int32_t> dvb_adapters_;
+	DvbDevice device_;
+	std::vector<Space> space_;
+	std::atomic<::DWORD> current_space_ = 0;
+	std::atomic<::DWORD> current_channel_ = 0;
+	std::atomic_int32_t current_lnb_power_mode_ = 0;
+	std::unique_ptr<IoQueue> ioq_;
+	ReadProvider iorp_;
+
+	static std::mutex instance_mtx_;
+	static BonDriver *instance_;
+
+	static void DestroyInstance();
+};
+
+} // namespace BonDriver_LinuxDVB
