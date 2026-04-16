@@ -72,16 +72,7 @@ int32_t DvbDevice::OpenFrontend() {
 			throw RuntimeError("dvb_dev_seek_by_adapter(frontend) failed", code);
 		}
 
-		// デバイスが使用中かチェック
-		// libdvbv5は O_NONBLOCK が使用できないことから直接 open を使用して確認
-		int check_fd = open(list->path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
-		if (check_fd < 0) {
-			code = -errno;
-			throw RuntimeError(std::format("device {} is not available: {}", list->path, std::strerror(errno)), code);
-		}
-		close(check_fd);
-
-		// libdvbv5の手順で再度開く
+		// libdvbv5の手順で開く
 		frontend = dvb_dev_open(device, list->sysname, O_RDWR);
 		PLOGD << "dvb_dev_open: " << list->path;
 		if (!frontend) {
