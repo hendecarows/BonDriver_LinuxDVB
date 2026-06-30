@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.16)
 
 # Project name
 project(BonDriver_LinuxDVB LANGUAGES CXX)
@@ -16,39 +16,50 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 	set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS "Debug" "Release")
 endif()
 
+set(CMAKE_POSITION_INDEPENDENT_CODE ON CACHE BOOL "" FORCE)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 # Options
-option(READ_COUNT "Output Read Couont" OFF)
+option(READ_COUNT "Output Read Count" OFF)
 message(STATUS "READ_COUNT is set to: ${READ_COUNT}")
 
-# Other Library
-add_subdirectory(plog)
-
 # Package
+include(FetchContent)
+
+FetchContent_Declare(
+	plog
+	GIT_REPOSITORY https://github.com/SergiusTheBest/plog
+	GIT_TAG        master
+	GIT_SHALLOW    true
+)
+FetchContent_MakeAvailable(plog)
+
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
 
 # Source Files
-set(SRC_CXX "src")
-
 add_library(
 	${PROJECT_NAME}
 	SHARED
-	${SRC_CXX}/BonDriver_LinuxDVB.cpp
-	${SRC_CXX}/char_code_conv.cpp
-	${SRC_CXX}/config.cpp
-	${SRC_CXX}/io_queue.cpp
-	${SRC_CXX}/util.cpp
-	${SRC_CXX}/dvb_device.cpp
-	${SRC_CXX}/TSMF.cpp
-	${SRC_CXX}/crc32.cpp
+	src/BonDriver_LinuxDVB.cpp
+	src/char_code_conv.cpp
+	src/config.cpp
+	src/io_queue.cpp
+	src/util.cpp
+	src/dvb_device.cpp
+	src/TSMF.cpp
+	src/crc32.cpp
 )
 
-# Standards
-# Output Name (Remove "lib" prefix)
+target_compile_features(
+	${PROJECT_NAME}
+	PRIVATE
+	cxx_std_20
+)
+
 set_target_properties(
 	${PROJECT_NAME}
 	PROPERTIES
-	CXX_STANDARD 20
 	CXX_STANDARD_REQUIRED ON
 	CXX_EXTENSIONS OFF
 	PREFIX ""
@@ -59,14 +70,6 @@ target_include_directories(
 	${PROJECT_NAME}
 	PRIVATE
 	include
-	${SRC_CXX}
-)
-
-# Compile Options
-target_compile_definitions(
-	${PROJECT_NAME}
-	PRIVATE
-	PLOG_OMIT_LOG_DEFINES
 )
 
 if(READ_COUNT)
@@ -82,7 +85,6 @@ target_link_libraries(
 	${PROJECT_NAME}
 	PRIVATE
 	Threads::Threads
-	m
 	dvbv5
 	plog::plog
 )

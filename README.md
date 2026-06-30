@@ -21,7 +21,6 @@ sudo apt install build-essential cmake libdvbv5-dev git
 ```bash
 git clone https://github.com/hendecarows/BonDriver_LinuxDVB.git
 cd BonDriver_LinuxDVB
-git submodule update --init --recursive
 mkdir build && cd build
 cmake ..
 make
