@@ -15,11 +15,9 @@
 #include <chrono>
 #include <filesystem>
 #include <format>
-#include <iomanip>
 #include <stdexcept>
 #include <string>
 #include <thread>
-#include <unordered_map>
 
 #include <iconv.h>
 #include <fcntl.h>
@@ -31,17 +29,16 @@
 #include <plog/Initializers/ConsoleInitializer.h>
 #include <plog/Formatters/FuncMessageFormatter.h>
 
-#include "util.hpp"
 #include "runtime_error.hpp"
 
 namespace BonDriver_LinuxDVB {
 
-BonDriver::BonDriver(Config& config) :
+BonDriver::BonDriver(config::Config& config) :
 	iorp_(*this)
 {
-	CharCodeConv cv;
-
 	try {
+		strutil::CharConv cv{"UTF-8", "UTF-16LE"};
+
 		auto sct = config.Get("BonDriver_LinuxDVB");
 
 		auto loglevel = sct.GetInt("LogLevel", 3);
@@ -52,13 +49,14 @@ BonDriver::BonDriver(Config& config) :
 
 		}
 
-		if (!cv.Utf8ToUtf16(sct.GetStr("Name", "LinuxDVB"), name_)) {
-			throw RuntimeError("CharCodeConv::Utf8ToUtf16() failed");
-		}
+		auto name = sct.GetStr("Name", "LinuxDVB");
+		name_ = cv.Convert<std::u16string>(name);
 
 		if (!sct.GetIntValues("DvbAdapter", dvb_adapters_)) {
-			dvb_adapters_.emplace_back(0);
+			auto value = sct.GetStr("DvbAdapter", "not defined");
+			throw RuntimeError(std::format("DvbAdapter error: {}", value));
 		}
+
 		device_.SetLogLevel(loglevel);
 		device_.SetDvbLogLevel(sct.GetUInt("DvbLogLevel", 0));
 		device_.SetFrontendNumber(sct.GetInt("DvbFrontend", 0));
@@ -69,6 +67,7 @@ BonDriver::BonDriver(Config& config) :
 
 		PLOGD << "plog init = " << plog::get()->getInstance();
 		PLOGD << "LogLevel = " << plog::get()->getMaxSeverity();
+		PLOGD << "Name = " << name;
 		PLOGD << "DvbLogLevel = " << device_.GetDvbLogLevel();
 		PLOGD << "DvbAdapter = " << dvb_adapters_;
 		PLOGD << "DvbFrontend = " << device_.GetFrontendNumber();
@@ -102,8 +101,7 @@ BonDriver::BonDriver(Config& config) :
 		}
 
 		// チャンネル設定
-		std::vector<std::string> spaces;
-		util::Separate(config.Get("Space").Get("Space"), spaces);
+		auto spaces = strutil::Split(config.Get("Space").Get("Space"));
 		for (auto v : spaces) {
 			v = "Space." + v;
 			PLOGD << v;
@@ -132,14 +130,14 @@ BonDriver::~BonDriver()
 	CloseTuner();
 }
 
-const BOOL BonDriver::OpenTuner(void)
+const bool BonDriver::OpenTuner(void)
 {
 	PLOGV << __func__;
 
 	std::lock_guard<std::mutex> lock(mtx_);
 
 	if (device_.HasDevice()) {
-		return TRUE;
+		return true;
 	}
 
 	for (const auto& nr : dvb_adapters_) {
@@ -147,14 +145,14 @@ const BOOL BonDriver::OpenTuner(void)
 		auto code = device_.OpenFrontend();
 		if (code == 0) {
 			PLOGI << "successfully opened dvb adapter = " << nr;
-			return TRUE;
+			return true;
 		}
 
 		PLOGI << "dvb adapter =  " << nr << " is unavailable (code = " << code << "). Trying next...";
 	}
 
 	PLOGE << "failed to open any of the specified dvb adapters = " << dvb_adapters_;
-	return FALSE;
+	return false;
 }
 
 void BonDriver::CloseTuner(void)
@@ -170,7 +168,7 @@ void BonDriver::CloseTuner(void)
 	current_lnb_power_mode_.store(0, std::memory_order_release);
 }
 
-const BOOL BonDriver::SetChannel(const BYTE bCh)
+const bool BonDriver::SetChannel(const uint8_t bCh)
 {
 	return SetChannel(0, bCh);
 }
@@ -180,54 +178,54 @@ const float BonDriver::GetSignalLevel(void)
 	return device_.GetCNR();
 }
 
-const DWORD BonDriver::WaitTsStream(const DWORD dwTimeOut)
+const uint32_t BonDriver::WaitTsStream(const uint32_t dwTimeOut)
 {
 	return (ioq_->WaitDataBuffer(std::chrono::milliseconds((dwTimeOut == INFINITE) ? 0 : dwTimeOut))) ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
 }
 
-const DWORD BonDriver::GetReadyCount(void)
+const uint32_t BonDriver::GetReadyCount(void)
 {
 	return ioq_->GetDataBufferCount() + (ioq_->HaveReadingBuffer() ? 1 : 0);
 }
 
-const BOOL BonDriver::GetTsStream(BYTE *pDst, DWORD *pdwSize, DWORD *pdwRemain)
+const bool BonDriver::GetTsStream(uint8_t *pDst, uint32_t *pdwSize, uint32_t *pdwRemain)
 {
 	if (!pDst || !pdwSize) {
-		return FALSE;
+		return false;
 	}
 
 	std::size_t size, remain;
 
 	if (!ioq_->Read(pDst, size, remain, false)) {
-		return FALSE;
+		return false;
 	}
 
-	*pdwSize = static_cast<::DWORD>(size);
+	*pdwSize = static_cast<uint32_t>(size);
 	if (pdwRemain) {
-		*pdwRemain = static_cast<::DWORD>(remain);
+		*pdwRemain = static_cast<uint32_t>(remain);
 	}
 
-	return TRUE;
+	return true;
 }
 
-const BOOL BonDriver::GetTsStream(BYTE **ppDst, DWORD *pdwSize, DWORD *pdwRemain)
+const bool BonDriver::GetTsStream(uint8_t **ppDst, uint32_t *pdwSize, uint32_t *pdwRemain)
 {
 	if (!ppDst || !pdwSize) {
-		return FALSE;
+		return false;
 	}
 
 	std::size_t size, remain;
 
 	if (!ioq_->ReadBuffer(reinterpret_cast<void **>(ppDst), size, remain, false)) {
-		return FALSE;
+		return false;
 	}
 
-	*pdwSize = static_cast<::DWORD>(size);
+	*pdwSize = static_cast<uint32_t>(size);
 	if (pdwRemain) {
-		*pdwRemain = static_cast<::DWORD>(remain);
+		*pdwRemain = static_cast<uint32_t>(remain);
 	}
 
-	return TRUE;
+	return true;
 }
 
 void BonDriver::PurgeTsStream(void)
@@ -242,45 +240,45 @@ void BonDriver::Release(void)
 	DestroyInstance();
 }
 
-LPCTSTR BonDriver::GetTunerName(void)
+const char16_t *BonDriver::GetTunerName(void)
 {
 	PLOGV << __func__;
 
-	return name_.get();
+	return name_.c_str();
 }
 
-const BOOL BonDriver::IsTunerOpening(void)
+const bool BonDriver::IsTunerOpening(void)
 {
 	PLOGV << __func__;
 
 	std::lock_guard<std::mutex> lock(mtx_);
 
-	return (device_.HasDevice()) ? TRUE : FALSE;
+	return (device_.HasDevice()) ? true : false;
 }
 
-LPCTSTR BonDriver::EnumTuningSpace(const DWORD dwSpace)
+const char16_t *BonDriver::EnumTuningSpace(const uint32_t dwSpace)
 {
 	PLOGV << __func__;
 
 	try {
-		return space_.at(dwSpace).GetName();
+		return space_.at(dwSpace).GetName().c_str();
 	} catch (const std::out_of_range&) {
 		return NULL;
 	}
 }
 
-LPCTSTR BonDriver::EnumChannelName(const DWORD dwSpace, const DWORD dwChannel)
+const char16_t *BonDriver::EnumChannelName(const uint32_t dwSpace, const uint32_t dwChannel)
 {
 	PLOGV << __func__;
 
 	try {
-		return space_.at(dwSpace).GetChannel(dwChannel).GetName();
+		return space_.at(dwSpace).GetChannel(dwChannel).GetName().c_str();
 	} catch (const std::out_of_range&) {
 		return NULL;
 	}
 }
 
-const BOOL BonDriver::SetChannel(const DWORD dwSpace, const DWORD dwChannel)
+const bool BonDriver::SetChannel(const uint32_t dwSpace, const uint32_t dwChannel)
 {
 	PLOGV << __func__;
 
@@ -288,7 +286,7 @@ const BOOL BonDriver::SetChannel(const DWORD dwSpace, const DWORD dwChannel)
 
 	if (!device_.HasDevice()) {
 		PLOGE << "no such dvb device";
-		return FALSE;
+		return false;
 	}
 
 	PLOGD << "dwSpace = " << dwSpace;
@@ -410,28 +408,25 @@ const BOOL BonDriver::SetChannel(const DWORD dwSpace, const DWORD dwChannel)
 
 	} catch (const std::exception& e) {
 		PLOGE << e.what();
-		return FALSE;
+		return false;
 	}
 
-	return TRUE;
+	return true;
 }
 
-const DWORD BonDriver::GetCurSpace(void)
+const uint32_t BonDriver::GetCurSpace(void)
 {
 	return current_space_.load(std::memory_order_acquire);
 }
 
-const DWORD BonDriver::GetCurChannel(void)
+const uint32_t BonDriver::GetCurChannel(void)
 {
 	return current_channel_.load(std::memory_order_acquire);
 }
 
-BonDriver::Space::Channel::Channel(CharCodeConv& cv, const std::string& name, int number, int slot) :
-	name_u8_(name), number_(number), tsid_(slot)
+BonDriver::Space::Channel::Channel(const std::string& name_u8, const std::u16string& name, int32_t number, int32_t slot) :
+	name_u8_(name_u8), name_(name), number_(number), tsid_(slot)
 {
-	if (!cv.Utf8ToUtf16(name, name_)) {
-		throw RuntimeError("CharCodeConv::Utf8ToUtf16() failed");
-	}
 }
 
 void BonDriver::Space::Channel::Dump() const
@@ -441,13 +436,10 @@ void BonDriver::Space::Channel::Dump() const
 	PLOGD << "TsidTsmfNumber = " << GetTsidTsmfNumber();
 }
 
-BonDriver::Space::Space(CharCodeConv& cv, Config::Section& sct)
+BonDriver::Space::Space(strutil::CharConv& cv, config::Config::Section& sct)
 {
 	name_u8_ = sct.Get("Name");
-	if (!cv.Utf8ToUtf16(name_u8_, name_)) {
-		throw RuntimeError("CharCodeConv::Utf8ToUtf16() failed");
-	}
-
+	name_ = cv.Convert<std::u16string>(name_u8_);
 	system_ = sct.Get("System");
 	frequency_mode_ = sct.GetIntMinMax("FrequencyMode", 0, 0, 2);
 	lnb_power_mode_ = sct.GetIntMinMax("LnbPowerMode", 0, 0, 2);
@@ -464,27 +456,27 @@ BonDriver::Space::Space(CharCodeConv& cv, Config::Section& sct)
 	tsmf_null_mode_ = sct.GetIntMinMax("TsmfNullMode", 0, 0, 1);
 }
 
-void BonDriver::Space::AddChannel(CharCodeConv& cv, Config::Section& sct, int32_t max_channels)
+void BonDriver::Space::AddChannel(strutil::CharConv& cv, config::Config::Section& sct, int32_t max_channels)
 {
 	for (auto i = 0; i < max_channels; i++) {
-		std::string str;
-
 		auto ch = std::format("Ch{}", i);
 		try {
-			std::vector<std::string> data;
-			str = sct.GetStr(ch, "");
+			auto str = sct.GetStr(ch, "");
 			if (str.empty()) {
 				PLOGD << ch << " is undefined and exit";
 				break;
 			}
 
-			util::Separate(str, data);
+			auto data = strutil::Split(str);
 			if (data.size() != 3) {
 				PLOGD << ch << '=' << str << " data size mismatch and exit";
 				break;
 			}
 
-			channel_.emplace_back(cv, data[0], std::stoi(data[1], nullptr, 0), std::stoi(data[2], nullptr, 0));
+			auto name = cv.Convert<std::u16string>(data[0]);
+			auto number = std::stoi(data[1], nullptr, 0);
+			auto slot = std::stoi(data[2], nullptr, 0);
+			channel_.emplace_back(data[0], name, number, slot);
 		} catch (const std::exception& e) {
 			PLOGE << e.what();
 			break;
@@ -578,7 +570,7 @@ BonDriver * BonDriver::GetInstance()
 			// 以下の順で読み込む
 			// (1)BonDriver_LinuxDVB.ini
 			// (2)BonDriver_LinuxDVB.so.ini
-			Config config;
+			config::Config config;
 			if (!config.Load(p.replace_extension(".ini"))) {
 				if (!config.Load(p.replace_extension(".so.ini"))) {
 					return nullptr;

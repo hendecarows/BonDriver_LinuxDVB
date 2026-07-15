@@ -42,10 +42,7 @@ add_library(
 	${PROJECT_NAME}
 	SHARED
 	src/BonDriver_LinuxDVB.cpp
-	src/char_code_conv.cpp
-	src/config.cpp
 	src/io_queue.cpp
-	src/util.cpp
 	src/dvb_device.cpp
 	src/TSMF.cpp
 	src/crc32.cpp

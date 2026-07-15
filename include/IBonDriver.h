@@ -9,22 +9,23 @@
 #pragma once
 #endif // _MSC_VER > 1000
 
+#include <stdint.h>
 
 // 凡ドライバインタフェース
 class IBonDriver
 {
 public:
-	virtual const BOOL OpenTuner(void) = 0;
+	virtual const bool OpenTuner(void) = 0;
 	virtual void CloseTuner(void) = 0;
 
-	virtual const BOOL SetChannel(const BYTE bCh) = 0;
+	virtual const bool SetChannel(const uint8_t bCh) = 0;
 	virtual const float GetSignalLevel(void) = 0;
 
-	virtual const DWORD WaitTsStream(const DWORD dwTimeOut = 0) = 0;
-	virtual const DWORD GetReadyCount(void) = 0;
+	virtual const uint32_t WaitTsStream(const uint32_t dwTimeOut = 0) = 0;
+	virtual const uint32_t GetReadyCount(void) = 0;
 
-	virtual const BOOL GetTsStream(BYTE *pDst, DWORD *pdwSize, DWORD *pdwRemain) = 0;
-	virtual const BOOL GetTsStream(BYTE **ppDst, DWORD *pdwSize, DWORD *pdwRemain) = 0;
+	virtual const bool GetTsStream(uint8_t *pDst, uint32_t *pdwSize, uint32_t *pdwRemain) = 0;
+	virtual const bool GetTsStream(uint8_t **ppDst, uint32_t *pdwSize, uint32_t *pdwRemain) = 0;
 
 	virtual void PurgeTsStream(void) = 0;
 
