@@ -10,11 +10,8 @@
 #include <cstdint>
 
 #include <atomic>
-#include <chrono>
-#include <format>
 #include <string>
 #include <vector>
-#include <thread>
 
 #include <plog/Log.h>
 #include <plog/Initializers/ConsoleInitializer.h>
@@ -41,6 +38,11 @@ public:
 		PLOGV << __func__;
 		CloseDevice();
 	}
+
+	enum OpenCode {
+		NewOpen = 0,
+		AlreadyOpen = 1,
+	};
 
 	bool HasDevice() const noexcept { return device_ ? true : false; }
 	uint32_t GetLogLevel() const noexcept { return log_level_; }
@@ -70,13 +72,8 @@ public:
 	void SetTimeoutRead(int32_t msec) noexcept { timeout_read_ = msec; }
 	void SetReadInterval(int32_t msec) noexcept { read_interval_ = msec; }
 
-	void SetAdapterNumber(int32_t number) noexcept { adapter_nr_= number; }
-	void SetFrontendNumber(int32_t number) noexcept { frontend_nr_= number; }
-	void SetDemuxNumber(int32_t number) noexcept { demux_nr_= number; }
-	void SetDvrNumber(int32_t number) noexcept { dvr_nr_= number; }
-
-	int32_t OpenFrontend();
-	int32_t OpenDemux();
+	int32_t OpenFrontend(int32_t adapter_nr, int32_t frontend_nr);
+	int32_t OpenDemux(int32_t demux_nr, int32_t dvr_nr);
 	void CloseDemux();
 	void CloseFrontend();
 	void CloseDevice();
@@ -105,10 +102,10 @@ private:
 	int32_t tsmf_ts_number_ = 0;
 	int32_t tsmf_null_mode_ = 0;
 
-	int32_t adapter_nr_ = 0;
-	int32_t frontend_nr_ = 0;
-	int32_t demux_nr_ = 0;
-	int32_t dvr_nr_ = 0;
+	int32_t adapter_nr_ = -1;
+	int32_t frontend_nr_ = -1;
+	int32_t demux_nr_ = -1;
+	int32_t dvr_nr_ = -1;
 	int32_t lnb_power_mode_ = 0;
 	dvb_open_descriptor* frontend_ = nullptr;
 	dvb_open_descriptor* demux_ = nullptr;

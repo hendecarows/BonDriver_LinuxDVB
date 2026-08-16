@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <string>
 #include <thread>
+#include <unordered_map>
 
 #include <plog/Log.h>
 
@@ -34,12 +35,18 @@ extern "C"
 
 namespace BonDriver_LinuxDVB {
 
-int32_t DvbDevice::OpenFrontend() {
+int32_t DvbDevice::OpenFrontend(int32_t adapter_nr, int32_t frontend_nr) {
 	PLOGV << __func__;
 
 	dvb_device* device = nullptr;
 	dvb_open_descriptor* frontend = nullptr;
 	auto code = 0;
+
+	// 既に同じfrontend番号を開いている場合
+	if (GetFrontend() && GetAdapterNumber() == adapter_nr && GetFrontendNumber() == frontend_nr) {
+		PLOGD << "frontend already opened";
+		return OpenCode::AlreadyOpen;
+	}
 
 	try {
 		// dvb_deviceを取得
@@ -63,7 +70,7 @@ int32_t DvbDevice::OpenFrontend() {
 		}
 
 		// frontendデバイスの設定
-		auto list = dvb_dev_seek_by_adapter(device, GetAdapterNumber(), GetFrontendNumber(), DVB_DEVICE_FRONTEND);
+		auto list = dvb_dev_seek_by_adapter(device, adapter_nr, frontend_nr, DVB_DEVICE_FRONTEND);
 		if (!list) {
 			code = -EINVAL;
 			throw RuntimeError("dvb_dev_seek_by_adapter(frontend) failed", code);
@@ -96,6 +103,8 @@ int32_t DvbDevice::OpenFrontend() {
 
 		device_ = device;
 		frontend_ = frontend;
+		adapter_nr_ = adapter_nr;
+		frontend_nr_ = frontend_nr;
 	} catch (const std::exception& e) {
 		PLOGE << e.what();
 
@@ -111,7 +120,7 @@ int32_t DvbDevice::OpenFrontend() {
 	return code;
 }
 
-int32_t DvbDevice::OpenDemux()
+int32_t DvbDevice::OpenDemux(int32_t demux_nr, int32_t dvr_nr)
 {
 	PLOGV << __func__;
 
@@ -119,15 +128,22 @@ int32_t DvbDevice::OpenDemux()
 	dvb_open_descriptor* dvr = nullptr;
 	auto code = 0;
 
+	// 既に同じdemux番号とdvr番号を開いている場合
+	if (GetDemux() && GetDvr()) {
+		if (GetDemuxNumber() == demux_nr && GetDvrNumber() == dvr_nr) {
+			PLOGD << "demux and dvr already opened";
+			return OpenCode::AlreadyOpen;
+		}
+	}
+
 	if (!GetDevice()) {
-		code = -ENODEV;
 		PLOGD << "no such dvb device";
-		return code;
+		return -ENODEV;
 	}
 
 	try {
 		// demuxデバイスのオープン
-		auto list1 = dvb_dev_seek_by_adapter(GetDevice(), GetAdapterNumber(), GetDemuxNumber(), DVB_DEVICE_DEMUX);
+		auto list1 = dvb_dev_seek_by_adapter(GetDevice(), GetAdapterNumber(), demux_nr, DVB_DEVICE_DEMUX);
 		if (!list1) {
 			code = -EINVAL;
 			throw RuntimeError("dvb_dev_seek_by_adapter(demux) failed", code);
@@ -163,7 +179,7 @@ int32_t DvbDevice::OpenDemux()
 		}
 
 		// dvrデバイスのオープン
-		auto list2 = dvb_dev_seek_by_adapter(GetDevice(), GetAdapterNumber(), GetDvrNumber(), DVB_DEVICE_DVR);
+		auto list2 = dvb_dev_seek_by_adapter(GetDevice(), GetAdapterNumber(), dvr_nr, DVB_DEVICE_DVR);
 		if (!list2) {
 			code = -EINVAL;
 			throw RuntimeError("dvb_dev_seek_by_adapter(dvr) failed", code);
@@ -188,6 +204,8 @@ int32_t DvbDevice::OpenDemux()
 
 		demux_ = demux;
 		dvr_ = dvr;
+		demux_nr_ = demux_nr;
+		dvr_nr_ = dvr_nr;
 		temp_buf_.clear();
 		new_buf_.clear();
 		has_dvr_ = true;
@@ -215,13 +233,16 @@ void DvbDevice::CloseDemux() {
 	if (demux_) {
 		dvb_dev_dmx_stop(demux_);
 		dvb_dev_close(demux_);
-		demux_ = nullptr;
 	}
 
 	if (dvr_) {
 		dvb_dev_close(dvr_);
-		dvr_ = nullptr;
 	}
+
+	demux_ = nullptr;
+	dvr_ = nullptr;
+	demux_nr_ = -1;
+	dvr_nr_ = -1;
 }
 
 void DvbDevice::CloseFrontend() {
@@ -229,13 +250,16 @@ void DvbDevice::CloseFrontend() {
 
 	if (frontend_) {
 		dvb_dev_close(frontend_);
-		frontend_ = nullptr;
 	}
 
 	if (device_) {
 		dvb_dev_free(device_);
-		device_ = nullptr;
 	}
+
+	frontend_ = nullptr;
+	device_ = nullptr;
+	frontend_nr_ = -1;
+	adapter_nr_ = -1;
 }
 
 void DvbDevice::CloseDevice()
@@ -268,9 +292,8 @@ int32_t DvbDevice::SetLnbPower(int32_t lnb_power_mode)
 		v18 = 1;
 		break;
 	default:
-		code = -EINVAL;
 		PLOGE << "lnb power mode error = " << lnb_power_mode;
-		return code;
+		return -EINVAL;
 	}
 
 	if (!GetFeParms()) {
@@ -318,9 +341,8 @@ int32_t DvbDevice::SetDeliverySystem(fe_delivery_system system) const
 	auto code = 0;
 
 	if (!GetFeParms()) {
-		code = -ENODEV;
 		PLOGD << "no such dvb frontend device";
-		return code;
+		return -ENODEV;
 	}
 
 	code = dvb_set_compat_delivery_system(GetFeParms(), system);
@@ -340,9 +362,8 @@ bool DvbDevice::SetFrequency(fe_delivery_system system, uint32_t frequency, uint
 	auto code = 0;
 
 	if (!GetFeParms()) {
-		code = - ENODEV;
 		PLOGD << "no such dvb frontend device";
-		return code;
+		return -ENODEV;
 	}
 
 	PLOGD << "fe_delivery_system = " << system;
@@ -394,9 +415,8 @@ int32_t DvbDevice::GetFrontendStatus(uint32_t *pstatus, bool *plock) const
 	auto lock = false;
 
 	if (!GetFeParms()) {
-		code = -ENODEV;
 		PLOGD << "no such dvb frontend device";
-		return code;
+		return -ENODEV;
 	}
 
 	code = dvb_fe_get_stats(GetFeParms());
@@ -431,9 +451,8 @@ int32_t DvbDevice::GetDvrStatus(int32_t timeout, int32_t *pstatus) const
 {
 	auto code = 0;
 	if (!has_dvr_) {
-		code = -ENODEV;
-		PLOGD << "no such dvb drv device = " << code;
-		return code;
+		PLOGD << "no such dvb drv device";
+		return -ENODEV;
 	}
 
 	pollfd fd = {
@@ -470,14 +489,12 @@ ssize_t DvbDevice::ReadStream(void *buf, size_t size)
 		return -EINVAL;
 	}
 
-	auto code = 0;
 	if (!has_dvr_) {
-		code = -ENODEV;
-		PLOGD << "no such dvb drv device code = " << code;
-		return code;
+		PLOGD << "no such dvb drv device";
+		return -ENODEV;
 	}
 
-	code = GetDvrStatus(GetTimeoutRead(), nullptr);
+	auto code = GetDvrStatus(GetTimeoutRead(), nullptr);
 	if (code) {
 		return code;
 	}
@@ -579,7 +596,10 @@ uint32_t DvbDevice::GetFrequency(fe_delivery_system system, int32_t freq_number,
 		}
 	}
 
-	if (unit <= 1) return freq;
+	if (unit <= 1) {
+		return freq;
+	}
+
 	// (値 + 単位の半分) / 単位 * 単位  によって四捨五入
 	return ((freq + (unit / 2)) / unit) * unit;
 }

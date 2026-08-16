@@ -101,6 +101,9 @@ private:
 		const std::string& GetNameUtf8() const { return name_u8_; }
 		const std::u16string& GetName() const { return name_; }
 		const std::string& GetSystem() const { return system_ ;}
+		int32_t GetDvbFrontend() const { return dvb_frontend_; }
+		int32_t GetDvbDemux() const { return dvb_demux_; }
+		int32_t GetDvbDvr() const { return dvb_dvr_; }
 		int32_t GetFrequencyMode() const { return frequency_mode_; };
 		int32_t GetLnbPowerMode() const { return lnb_power_mode_; };
 		int32_t GetSetChannelAttempts() const { return set_channel_attempts_; };
@@ -122,6 +125,9 @@ private:
 		std::string name_u8_;
 		std::u16string name_;
 		std::string system_;					// 放送方式を示す文字列
+		int32_t dvb_frontend_ = -1;				// DVB Frontend番号
+		int32_t dvb_demux_ = -1;				// DVB Demux番号
+		int32_t dvb_dvr_ = -1;					// DVB DVR番号
 		int32_t frequency_mode_ = 0;			// 周波数を丸める単位
 		int32_t lnb_power_mode_ = 0;			// LNB電源出力方法
 		int32_t set_channel_attempts_ = 1;		// チャンネル変更処理の最大回数
@@ -152,13 +158,20 @@ private:
 	};
 
 	std::mutex mtx_;
-	std::u16string name_;
-	std::vector<int32_t> dvb_adapters_;
 	DvbDevice device_;
+	std::u16string name_;
 	std::vector<Space> space_;
+
+	std::vector<int32_t> dvb_adapters_;
+	int32_t dvb_adapter_nr_ = -1;
+	int32_t dvb_frontend_nr_ = -1;
+	int32_t dvb_demux_nr_ = -1;
+	int32_t dvb_dvr_nr_ = -1;
+
 	std::atomic_uint32_t current_space_ = 0;
 	std::atomic_uint32_t current_channel_ = 0;
 	std::atomic_int32_t current_lnb_power_mode_ = 0;
+
 	std::unique_ptr<IoQueue> ioq_;
 	ReadProvider iorp_;
 

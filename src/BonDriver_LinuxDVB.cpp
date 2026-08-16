@@ -57,24 +57,32 @@ BonDriver::BonDriver(config::Config& config) :
 			throw RuntimeError(std::format("DvbAdapter error: {}", value));
 		}
 
-		device_.SetLogLevel(loglevel);
-		device_.SetDvbLogLevel(sct.GetUInt("DvbLogLevel", 0));
-		device_.SetFrontendNumber(sct.GetInt("DvbFrontend", 0));
-		device_.SetDemuxNumber(sct.GetInt("DvbDemux", 0));
-		device_.SetDvrNumber(sct.GetInt("DvbDvr", 0));
-		device_.SetCountryCode(sct.GetStr("DvbCountryCode", "JP"));
-		device_.SetBufferSize(sct.GetUInt("DvbBufferSize", 4096 * 8 * 188));
+		auto dvb_loglevel = sct.GetUInt("DvbLogLevel", 0);
+		auto country_code = sct.GetStr("DvbCountryCode", "JP");
+		auto buffer_size = sct.GetUInt("DvbBufferSize", 4096 * 8 * 188);
+		auto frontend_nr = sct.GetInt("DvbFrontend", 0);
+		auto demux_nr = sct.GetInt("DvbDemux", 0);
+		auto dvr_nr = sct.GetInt("DvbDvr", 0);
 
 		PLOGD << "plog init = " << plog::get()->getInstance();
 		PLOGD << "LogLevel = " << plog::get()->getMaxSeverity();
 		PLOGD << "Name = " << name;
-		PLOGD << "DvbLogLevel = " << device_.GetDvbLogLevel();
+		PLOGD << "DvbLogLevel = " << dvb_loglevel;
 		PLOGD << "DvbAdapter = " << dvb_adapters_;
-		PLOGD << "DvbFrontend = " << device_.GetFrontendNumber();
-		PLOGD << "DvbDemux = " << device_.GetDemuxNumber();
-		PLOGD << "DvbDvr = " << device_.GetDvrNumber();
-		PLOGD << "DvbCountryCode = " << device_.GetCountryCode();
-		PLOGD << "DvbBufferSize = " << device_.GetBufferSize();
+		PLOGD << "DvbFrontend = " << frontend_nr;
+		PLOGD << "DvbDemux = " << demux_nr;
+		PLOGD << "DvbDvr = " << dvr_nr;
+		PLOGD << "DvbCountryCode = " << country_code;
+		PLOGD << "DvbBufferSize = " << buffer_size;
+
+		device_.SetLogLevel(loglevel);
+		device_.SetDvbLogLevel(dvb_loglevel);
+		device_.SetCountryCode(country_code);
+		device_.SetBufferSize(buffer_size);
+
+		dvb_frontend_nr_ = frontend_nr;
+		dvb_demux_nr_ = demux_nr;
+		dvb_dvr_nr_ = dvr_nr;
 
 		// TSバッファ設定
 		auto num_packets = sct.GetInt("NumberOfPacketsPerBuffer", 2048);
@@ -100,7 +108,7 @@ BonDriver::BonDriver(config::Config& config) :
 			throw RuntimeError("MaximumNumberOfBuffers < MinimumNumberOfBuffers");
 		}
 
-		// チャンネル設定
+		// チャンネル空間に対する設定
 		auto spaces = strutil::Split(config.Get("Space").Get("Space"));
 		for (auto v : spaces) {
 			v = "Space." + v;
@@ -115,6 +123,7 @@ BonDriver::BonDriver(config::Config& config) :
 				throw RuntimeError(std::format("unknown system: {}", space.GetSystem()));
 			}
 		}
+
 
 		ioq_.reset(new IoQueue(IoQueue::IoOperation::READ, iorp_, 188 * num_packets, max_buffers, min_buffers));
 	} catch (const std::exception& e) {
@@ -140,15 +149,15 @@ const bool BonDriver::OpenTuner(void)
 		return true;
 	}
 
-	for (const auto& nr : dvb_adapters_) {
-		device_.SetAdapterNumber(nr);
-		auto code = device_.OpenFrontend();
+	for (const auto& adapter_nr : dvb_adapters_) {
+		auto code = device_.OpenFrontend(adapter_nr, dvb_frontend_nr_);
 		if (code == 0) {
-			PLOGI << "successfully opened dvb adapter = " << nr;
+			PLOGI << "successfully opened dvb adapter = " << adapter_nr;
+			dvb_adapter_nr_ = adapter_nr;
 			return true;
 		}
 
-		PLOGI << "dvb adapter =  " << nr << " is unavailable (code = " << code << "). Trying next...";
+		PLOGI << "dvb adapter =  " << adapter_nr << " is unavailable (code = " << code << "). Trying next...";
 	}
 
 	PLOGE << "failed to open any of the specified dvb adapters = " << dvb_adapters_;
@@ -299,12 +308,28 @@ const bool BonDriver::SetChannel(const uint32_t dwSpace, const uint32_t dwChanne
 		auto system = device_.GetDeliverySystem(space.GetSystem());
 		auto freq = device_.GetFrequency(system, channel.GetFrequencyNumber(), space.GetFrequencyMode());
 
+		auto adapter_nr = device_.GetAdapterNumber();
+		auto frontend_nr = space.GetDvbFrontend() < 0 ? dvb_frontend_nr_ : space.GetDvbFrontend();
+		auto demux_nr = space.GetDvbDemux() < 0 ? dvb_demux_nr_ : space.GetDvbDemux();
+		auto dvr_nr = space.GetDvbDvr() < 0 ? dvb_dvr_nr_ : space.GetDvbDvr();
+
 		space.Dump();
 		channel.Dump();
 		PLOGD << "frequency = " << freq;
 
 		// TS取得スレッドを停止
 		ioq_->Stop();
+
+		// DVB Frontendが変更される場合
+		if (frontend_nr != device_.GetFrontendNumber()) {
+			PLOGD << "frontend changed from " << device_.GetFrontendNumber() << " to " << frontend_nr;
+			device_.CloseDevice();
+		}
+
+		code = device_.OpenFrontend(adapter_nr, frontend_nr);
+		if (code < 0) {
+			throw RuntimeError(std::format("DvbDevice::OpenFrontend({}) failed", frontend_nr, code));
+		}
 
 		// LNB電源状態を変更
 		code = device_.SetLnbPower(space.GetLnbPowerMode());
@@ -366,9 +391,9 @@ const bool BonDriver::SetChannel(const uint32_t dwSpace, const uint32_t dwChanne
 				// Demuxデバイスの初期化
 				has_ts = false;
 				device_.CloseDemux();
-				code = device_.OpenDemux();
-				if (code) {
-					throw RuntimeError("DvbDevice::Opendemux failed", code);
+				code = device_.OpenDemux(demux_nr, dvr_nr);
+				if (code < 0) {
+					throw RuntimeError("DvbDevice::OpenDemux() failed", code);
 				}
 
 				// Dvrデバイスへの出力確認
@@ -441,6 +466,9 @@ BonDriver::Space::Space(strutil::CharConv& cv, config::Config::Section& sct)
 	name_u8_ = sct.Get("Name");
 	name_ = cv.Convert<std::u16string>(name_u8_);
 	system_ = sct.Get("System");
+	dvb_frontend_ = sct.GetIntMinMax("DvbFrontend", -1, -1, 50);
+	dvb_demux_ = sct.GetIntMinMax("DvbDemux", -1, -1, 50);
+	dvb_dvr_ = sct.GetIntMinMax("DvbDvr", -1, -1, 50);
 	frequency_mode_ = sct.GetIntMinMax("FrequencyMode", 0, 0, 2);
 	lnb_power_mode_ = sct.GetIntMinMax("LnbPowerMode", 0, 0, 2);
 	set_frequency_attempts_ = sct.GetIntMinMax("SetFrequencyAttempts", 1, 1, 5);
@@ -486,8 +514,11 @@ void BonDriver::Space::AddChannel(strutil::CharConv& cv, config::Config::Section
 
 void BonDriver::Space::Dump() const
 {
-	PLOGD << "Sapce = " << GetNameUtf8();
+	PLOGD << "Space = " << GetNameUtf8();
 	PLOGD << "System = " << GetSystem();
+	PLOGD << "DvbFrontend = " << GetDvbFrontend();
+	PLOGD << "DvbDemux = " << GetDvbDemux();
+	PLOGD << "DvbDvr = " << GetDvbDvr();
 	PLOGD << "FrequencyMode = " << GetFrequencyMode();
 	PLOGD << "LnbPowerMode = " << GetLnbPowerMode();
 	PLOGD << "SetChannelAttempts = " << GetSetChannelAttempts();
